@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
-  closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors,
-  type DragEndEvent,
+  closestCenter, DndContext, DragOverlay, KeyboardSensor, pointerWithin, PointerSensor, useSensor, useSensors,
+  type CollisionDetection, type DragEndEvent, type KeyboardCoordinateGetter,
 } from "@dnd-kit/core";
-import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ArrowRightLeft, GripVertical, ListMinus, Pencil, Trash2 } from "lucide-react";
 import type { TodoItem, TodoListRecord } from "@/lib/db";
@@ -20,6 +21,60 @@ import {
   clearCompletedTodos, completeTodo, generalListId, initializeTodoLists, moveTodo, readTodoLists,
   restoreTodo, takeTodo, updateTodoList,
 } from "./storage";
+
+function isKeyboardTarget(data: Record<string, unknown> | undefined) {
+  return data?.kind === "todo" || data?.keyboardTarget === true;
+}
+
+const keyboardCoordinates: KeyboardCoordinateGetter = (event, { context }) => {
+  if (event.code !== "ArrowUp" && event.code !== "ArrowDown") return;
+  event.preventDefault();
+  const { active, over, collisionRect, droppableContainers, droppableRects } = context;
+  if (!active || !collisionRect) return;
+
+  const targets = droppableContainers.getEnabled().flatMap(container => {
+    const rect = droppableRects.get(container.id);
+    return rect && isKeyboardTarget(container.data.current) ? [{ id: container.id, rect }] : [];
+  }).sort((a, b) => a.rect.top - b.rect.top);
+  const index = targets.findIndex(target => target.id === (over?.id ?? active.id));
+  const next = index >= 0 ? targets[index + (event.code === "ArrowUp" ? -1 : 1)] : undefined;
+  if (!next) return;
+
+  return {
+    x: next.rect.left + (next.rect.width - collisionRect.width) / 2,
+    y: next.rect.top + (next.rect.height - collisionRect.height) / 2,
+  };
+};
+
+const todoCollision: CollisionDetection = args => {
+  if (!args.pointerCoordinates) {
+    return closestCenter({
+      ...args,
+      droppableContainers: args.droppableContainers.filter(container => isKeyboardTarget(container.data.current)),
+    });
+  }
+
+  const hits = pointerWithin(args);
+  const row = hits.find(hit => hit.data?.droppableContainer.data.current?.kind === "todo");
+  return row ? [row] : hits;
+};
+
+type Placement = "end" | { anchorId: string; after: boolean };
+type IncomingTodo = { listId: string; placement: Placement; height: number };
+
+function incomingTodo({ active, over, activatorEvent }: Pick<DragEndEvent, "active" | "over" | "activatorEvent">): IncomingTodo | undefined {
+  const listId = over?.data.current?.listId;
+  if (!over || typeof listId !== "string" || listId === active.data.current?.listId) return;
+
+  const translated = active.rect.current.translated;
+  const after = !(activatorEvent instanceof KeyboardEvent) && !!translated
+    && translated.top + translated.height / 2 > over.rect.top + over.rect.height / 2;
+  return {
+    listId,
+    placement: over.data.current?.kind === "todo" ? { anchorId: String(over.id), after } : "end",
+    height: active.rect.current.initial?.height ?? 42,
+  };
+}
 
 export function TodoList() {
   const [initialized, setInitialized] = useState(false);
@@ -59,31 +114,116 @@ export function TodoList() {
   const { lists } = result;
   if (!lists.some(list => list.id === generalListId)) return <p role="alert">General is missing from the todo lists.</p>;
 
+  return <TodoLists lists={lists} />;
+}
+
+function TodoLists({ lists }: { lists: TodoListRecord[] }) {
+  const dndId = useId();
+  const [error, setError] = useState("");
+  const [dragged, setDragged] = useState<TodoItem>();
+  const [incoming, setIncoming] = useState<IncomingTodo>();
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates }));
+
+  function preview(event: Parameters<typeof incomingTodo>[0]) {
+    const next = incomingTodo(event);
+    setIncoming(previous => {
+      if (previous?.listId === next?.listId && previous?.height === next?.height) {
+        const before = previous?.placement;
+        const after = next?.placement;
+        if (before === after || (before && after && before !== "end" && after !== "end"
+          && before.anchorId === after.anchorId && before.after === after.after)) return previous;
+      }
+      return next;
+    });
+  }
+
+  function finishDrag() {
+    setDragged(undefined);
+    setIncoming(undefined);
+  }
+
+  async function drop(event: DragEndEvent) {
+    finishDrag();
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const fromId = active.data.current?.listId;
+    const toId = over.data.current?.listId;
+    if (typeof fromId !== "string" || typeof toId !== "string") return;
+
+    setError("");
+    try {
+      const destination = incomingTodo(event);
+      if (destination) {
+        await moveTodo(String(active.id), fromId, destination.listId, destination.placement);
+      } else if (over.data.current?.kind === "todo") {
+        await updateTodoList(fromId, list => {
+          const from = list.items.findIndex(item => item.id === active.id && !item.completed);
+          const to = list.items.findIndex(item => item.id === over.id && !item.completed);
+          if (from < 0 || to < 0) throw new Error("A reordered todo is no longer active.");
+          const [item] = list.items.splice(from, 1);
+          list.items.splice(to, 0, item);
+        });
+      }
+    } catch (error) {
+      console.error(error);
+      setError("Could not reorder the todo.");
+    }
+  }
+
   return (
     <section className="mx-auto max-w-[60rem] md:w-[90%]">
       <NewListControl />
-      <ul aria-label="Todo lists" className="space-y-4">
-        {lists.map(list => (
-          <TodoListPanel key={list.id} list={list}>
-            <ListItems list={list} lists={lists} />
-          </TodoListPanel>
-        ))}
-      </ul>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <DndContext id={dndId} collisionDetection={todoCollision} sensors={sensors}
+        onDragStart={({ active }) => {
+          setDragged(lists.find(list => list.id === active.data.current?.listId)
+            ?.items.find(item => item.id === active.id));
+        }}
+        onDragMove={preview} onDragOver={preview} onDragCancel={finishDrag} onDragEnd={drop}>
+        <ul aria-label="Todo lists" className="space-y-4">
+          {lists.map((list, index) => (
+            <TodoListPanel key={list.id} list={list} canMoveUp={index > 0} canMoveDown={index < lists.length - 1}>
+              {expanded => <ListItems list={list} lists={lists} expanded={expanded}
+                incoming={incoming?.listId === list.id ? incoming : undefined} />}
+            </TodoListPanel>
+          ))}
+        </ul>
+        {typeof document !== "undefined" && createPortal(
+          <DragOverlay dropAnimation={null} style={{ pointerEvents: "none" }}>
+            {dragged && (
+              <div aria-hidden="true" data-todo-drag-preview
+                className="pointer-events-none flex min-h-[42px] items-center gap-3 rounded-md bg-muted px-3 shadow-sm">
+                <span className="size-[18px] shrink-0 rounded-[3px] border border-ring" />
+                <span className="min-w-0 flex-1 break-words">{dragged.text}</span>
+                <GripVertical className="mx-2 size-4 shrink-0" />
+              </div>
+            )}
+          </DragOverlay>,
+          document.body,
+        )}
+      </DndContext>
       <CompletedTodos lists={lists} />
     </section>
   );
 }
 
-function ListItems({ list, lists }: { list: TodoListRecord; lists: TodoListRecord[] }) {
-  const dndId = useId();
+function ListItems({ list, lists, expanded, incoming }: {
+  list: TodoListRecord;
+  lists: TodoListRecord[];
+  expanded: boolean;
+  incoming?: IncomingTodo;
+}) {
   const [draft, setDraft] = useState("");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
-  const sensors = useSensors(useSensor(PointerSensor), useSensor(KeyboardSensor, {
-    coordinateGetter: sortableKeyboardCoordinates,
-  }));
   const active = list.items.filter(item => !item.completed);
   const destinations = lists.filter(other => other.id !== list.id);
+  const placement = incoming?.placement;
+  const anchorIndex = placement && placement !== "end"
+    ? active.findIndex(item => item.id === placement.anchorId) : -1;
+  const gapIndex = anchorIndex >= 0 && placement && placement !== "end"
+    ? anchorIndex + Number(placement.after) : active.length;
 
   async function save(action: () => Promise<void>) {
     setError("");
@@ -112,17 +252,6 @@ function ListItems({ list, lists }: { list: TodoListRecord; lists: TodoListRecor
     setAdding(false);
   }
 
-  function reorder({ active, over }: DragEndEvent) {
-    if (!over || active.id === over.id) return;
-    void change(current => {
-      const from = current.items.findIndex(item => item.id === active.id && !item.completed);
-      const to = current.items.findIndex(item => item.id === over.id && !item.completed);
-      if (from < 0 || to < 0) throw new Error("A reordered todo is no longer active.");
-      const [item] = current.items.splice(from, 1);
-      current.items.splice(to, 0, item);
-    });
-  }
-
   return (
     <>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -131,37 +260,36 @@ function ListItems({ list, lists }: { list: TodoListRecord; lists: TodoListRecor
         <Input className="h-9 flex-1 border-0 px-0 shadow-none focus-visible:ring-0" aria-label="New todo" placeholder="Write something" value={draft} onChange={event => setDraft(event.target.value)} />
         <Button type="submit" size="sm" className="md:sr-only md:focus:not-sr-only" disabled={!draft.trim() || adding}>Add</Button>
       </form>
-      <DndContext id={dndId} collisionDetection={closestCenter} sensors={sensors} onDragEnd={reorder}>
-        <SortableContext items={active.map(item => item.id)} strategy={verticalListSortingStrategy}>
-          <ul aria-label="Active todos">
-            {active.map(item => (
-              <SortableRow key={item.id} item={item}
-                onUpdate={text => change(current => {
-                  const todo = current.items.find(todo => todo.id === item.id);
-                  if (!todo) throw new Error("The todo no longer exists.");
-                  todo.text = text;
-                })}
-                onDelete={() => change(current => { takeTodo(current, item.id); })}
-                onComplete={() => save(() => completeTodo(list.id, item.id))}>
-                {destinations.length > 0 && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon-sm" aria-label={`Move ${item.text} to another list`}><ArrowRightLeft /></Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-auto">
-                      {destinations.map(destination => (
-                        <DropdownMenuItem key={destination.id} onSelect={() => {
-                          void save(() => moveTodo(item.id, list.id, destination.id));
-                        }}>{listName(destination)}</DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </SortableRow>
-            ))}
-          </ul>
-        </SortableContext>
-      </DndContext>
+      <SortableContext items={active.map(item => item.id)} strategy={verticalListSortingStrategy}>
+        <ul aria-label="Active todos" style={{ paddingBottom: incoming?.height }}>
+          {active.map((item, index) => (
+            <SortableRow key={item.id} item={item} listId={list.id} disabled={!expanded}
+              gapOffset={index >= gapIndex ? incoming?.height : undefined}
+              onUpdate={text => change(current => {
+                const todo = current.items.find(todo => todo.id === item.id);
+                if (!todo) throw new Error("The todo no longer exists.");
+                todo.text = text;
+              })}
+              onDelete={() => change(current => { takeTodo(current, item.id); })}
+              onComplete={() => save(() => completeTodo(list.id, item.id))}>
+              {destinations.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Move ${item.text} to another list`}><ArrowRightLeft /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-auto">
+                    {destinations.map(destination => (
+                      <DropdownMenuItem key={destination.id} onSelect={() => {
+                        void save(() => moveTodo(item.id, list.id, destination.id));
+                      }}>{listName(destination)}</DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </SortableRow>
+          ))}
+        </ul>
+      </SortableContext>
     </>
   );
 }
@@ -208,20 +336,24 @@ function CompletedTodos({ lists }: { lists: TodoListRecord[] }) {
   );
 }
 
-function SortableRow({ item, onUpdate, onDelete, onComplete, children }: {
+function SortableRow({ item, listId, disabled, gapOffset, onUpdate, onDelete, onComplete, children }: {
   item: TodoItem;
+  listId: string;
+  disabled: boolean;
+  gapOffset?: number;
   onUpdate: (text: string) => Promise<boolean>;
   onDelete: () => void;
   onComplete: () => void;
   children?: React.ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
-  const { setNodeRef, setActivatorNodeRef, transform, transition, isDragging, attributes, listeners } = useSortable({ id: item.id });
+  const { setNodeRef, setActivatorNodeRef, transform, transition, isDragging, attributes, listeners } =
+    useSortable({ id: item.id, disabled: { draggable: disabled, droppable: disabled }, data: { listId, kind: "todo" } });
 
   return (
     <li ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`group relative flex min-h-[42px] items-center gap-3 rounded-md px-3 hover:bg-muted ${isDragging ? "z-10 bg-muted shadow-sm" : ""}`}>
+      style={{ transform: gapOffset ? `translateY(${gapOffset}px)` : CSS.Transform.toString(transform), transition }}
+      className={`group relative flex min-h-[42px] items-center gap-3 rounded-md px-3 transition-transform hover:bg-muted motion-reduce:transition-none ${isDragging ? "opacity-0" : ""}`}>
       <Checkbox className="size-[18px] rounded-[3px] border-ring" aria-label={`Complete ${item.text}`} checked={false} onCheckedChange={onComplete} />
       {editing ? (
         <form className="min-w-0 flex-1" onSubmit={async event => {

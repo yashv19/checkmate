@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronDown, Ellipsis, Plus } from "lucide-react";
+import { useDroppable } from "@dnd-kit/core";
+import { ArrowDown, ArrowUp, ChevronDown, Ellipsis, Plus } from "lucide-react";
 import type { TodoListRecord } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +12,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ListEmoji } from "./list-emoji";
-import { createTodoList, deleteTodoList, generalListId, updateTodoList } from "./storage";
+import { createTodoList, deleteTodoList, generalListId, reorderTodoList, updateTodoList } from "./storage";
 
 export function listName(list: Pick<TodoListRecord, "name">) {
   return list.name.trim() ? list.name : "Untitled list";
@@ -71,7 +72,12 @@ function ListNameForm({ name, submitLabel, onSave, onCancel }: {
   );
 }
 
-export function TodoListPanel({ list, children }: { list: TodoListRecord; children: ReactNode }) {
+export function TodoListPanel({ list, canMoveUp, canMoveDown, children }: {
+  list: TodoListRecord;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  children: (expanded: boolean) => ReactNode;
+}) {
   const [expanded, setExpanded] = useState(true);
   const [renaming, setRenaming] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -80,6 +86,10 @@ export function TodoListPanel({ list, children }: { list: TodoListRecord; childr
   const contentId = useId();
   const name = listName(list);
   const isGeneral = list.id === generalListId;
+  const { setNodeRef } = useDroppable({
+    id: `list:${list.id}`,
+    data: { listId: list.id, kind: "list", keyboardTarget: !expanded || !list.items.some(item => !item.completed) },
+  });
 
   async function save(action: () => Promise<void>, message: string) {
     setBusy(true);
@@ -95,7 +105,7 @@ export function TodoListPanel({ list, children }: { list: TodoListRecord; childr
   }
 
   return (
-    <li>
+    <li ref={setNodeRef}>
       <div className="flex items-center gap-2 border-b">
         <h2 className="min-w-0 flex-1">
           <Button variant="ghost" aria-expanded={expanded} aria-controls={contentId}
@@ -104,29 +114,37 @@ export function TodoListPanel({ list, children }: { list: TodoListRecord; childr
             <span className="truncate">{name}</span>
           </Button>
         </h2>
-        {!isGeneral && <>
+        {!isGeneral && (
           <ListEmoji id={list.emojiId} onSelect={emojiId => {
             void save(() => updateTodoList(list.id, current => { current.emojiId = emojiId; }), "Could not save the list emoji.");
           }} />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="List actions"><Ellipsis /></Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="List actions"><Ellipsis /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem disabled={!canMoveUp || busy} onSelect={() => {
+              void save(() => reorderTodoList(list.id, -1), "Could not move the list.");
+            }}><ArrowUp /> Move list up</DropdownMenuItem>
+            <DropdownMenuItem disabled={!canMoveDown || busy} onSelect={() => {
+              void save(() => reorderTodoList(list.id, 1), "Could not move the list.");
+            }}><ArrowDown /> Move list down</DropdownMenuItem>
+            {!isGeneral && <>
               <DropdownMenuItem onSelect={() => { setError(""); setExpanded(true); setRenaming(true); }}>Rename list</DropdownMenuItem>
               <DropdownMenuItem variant="destructive" onSelect={() => { setError(""); setConfirmDelete(true); }}>Delete list</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </>}
+            </>}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
+      {!confirmDelete && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div id={contentId} hidden={!expanded}>
         {renaming && <ListNameForm name={list.name} submitLabel="Save name" onCancel={() => setRenaming(false)}
           onSave={async name => {
             await updateTodoList(list.id, current => { current.name = name; });
             setRenaming(false);
           }} />}
-        {!confirmDelete && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {children}
+        {children(expanded)}
       </div>
       {!isGeneral && (
         <AlertDialog open={confirmDelete} onOpenChange={open => { if (!busy) setConfirmDelete(open); }}>

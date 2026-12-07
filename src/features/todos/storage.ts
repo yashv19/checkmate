@@ -51,6 +51,19 @@ export async function createTodoList(name: string) {
   return id;
 }
 
+export async function reorderTodoList(id: string, direction: -1 | 1) {
+  await db.transaction("rw", db.lists, async () => {
+    const lists = await readTodoLists();
+    const index = lists.findIndex(list => list.id === id);
+    if (index < 0) throw new Error("The todo list no longer exists.");
+    const list = lists[index];
+    const neighbor = lists[index + direction];
+    if (!neighbor) return;
+    [list.position, neighbor.position] = [neighbor.position, list.position];
+    await db.lists.bulkPut([list, neighbor]);
+  });
+}
+
 async function requireList(id: string) {
   const list = await db.lists.get(id);
   if (!list) throw new Error("The todo list no longer exists.");
@@ -103,12 +116,23 @@ export async function clearCompletedTodos() {
   });
 }
 
-export async function moveTodo(id: string, fromId: string, toId: string) {
+export async function moveTodo(
+  id: string, fromId: string, toId: string,
+  placement: "start" | "end" | { anchorId: string; after: boolean } = "start",
+) {
   if (fromId === toId) return;
   await db.transaction("rw", db.lists, async () => {
     const from = await requireList(fromId);
     const to = await requireList(toId);
-    to.items.unshift(takeTodo(from, id));
+    const item = takeTodo(from, id);
+    if (item.completed) throw new Error("A completed todo cannot be moved.");
+    if (placement === "start") to.items.unshift(item);
+    else if (placement === "end") to.items.push(item);
+    else {
+      const index = to.items.findIndex(todo => todo.id === placement.anchorId && !todo.completed);
+      if (index < 0) throw new Error("The destination todo is no longer active.");
+      to.items.splice(index + Number(placement.after), 0, item);
+    }
     await db.lists.bulkPut([from, to]);
   });
 }
