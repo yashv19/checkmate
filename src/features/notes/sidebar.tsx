@@ -1,0 +1,199 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useId, useRef, useState } from "react";
+import { CheckSquare, GripVertical, Menu, Plus } from "lucide-react";
+import {
+  closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors,
+  type DragEndEvent, type Modifier,
+} from "@dnd-kit/core";
+import {
+  SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { NoteActions } from "./note-actions";
+import { createNote, listNotes, reorderNote, type Note } from "./storage";
+
+const minWidth = 192;
+const maxWidth = 432;
+
+const constrainNoteDrag: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
+  if (!draggingNodeRect || !containerNodeRect) return { ...transform, x: 0 };
+  const top = containerNodeRect.top - draggingNodeRect.top;
+  const bottom = containerNodeRect.bottom - draggingNodeRect.bottom;
+  return { ...transform, x: 0, y: Math.max(top, Math.min(bottom, transform.y)) };
+};
+
+export function Sidebar() {
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [width, setWidth] = useState(256);
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  const desktopId = useId();
+  const result = useLiveQuery(async () => {
+    try {
+      return { notes: await listNotes() };
+    } catch (error) {
+      console.error(error);
+      return { error: "Could not load notes." };
+    }
+  });
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const desktop = matchMedia("(min-width: 48rem)");
+    const closeOnDesktop = () => { if (desktop.matches) setMobileOpen(false); };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [mobileOpen]);
+
+  function resize(next: number) {
+    setWidth(Math.min(maxWidth, Math.max(minWidth, next)));
+  }
+
+  return (
+    <>
+      <aside id={desktopId} style={{ width }} className="relative hidden min-h-0 flex-col pr-3 md:flex">
+        <div className="flex h-10 shrink-0 items-center gap-2 px-2 font-semibold">
+          <CheckSquare className="size-5" /> Checkmate
+        </div>
+        <WorkspaceNav notes={result?.notes} loadError={result?.error} />
+        <div
+          role="separator" aria-orientation="vertical" aria-label="Resize sidebar"
+          aria-controls={desktopId} aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
+          tabIndex={0}
+          className="absolute -right-2 inset-y-0 z-10 w-4 cursor-col-resize touch-none rounded-sm outline-none before:absolute before:inset-y-0 before:left-1/2 before:w-px before:bg-border hover:before:bg-ring focus-visible:ring-2 focus-visible:ring-ring"
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            drag.current = { x: event.clientX, width };
+            event.currentTarget.setPointerCapture(event.pointerId);
+            event.preventDefault();
+          }}
+          onPointerMove={event => {
+            if (drag.current) resize(drag.current.width + event.clientX - drag.current.x);
+          }}
+          onLostPointerCapture={() => { drag.current = null; }}
+          onKeyDown={event => {
+            const sizes: Record<string, number> = {
+              ArrowLeft: width - 16, ArrowRight: width + 16, Home: minWidth, End: maxWidth,
+            };
+            const next = sizes[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            resize(next);
+          }}
+        />
+      </aside>
+
+      <header className="flex items-center gap-2 md:hidden">
+        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+          <SheetTrigger asChild>
+            <Button size="icon" variant="ghost" aria-label="Open navigation"><Menu /></Button>
+          </SheetTrigger>
+          <SheetContent side="left" aria-describedby={undefined}>
+            <SheetHeader><SheetTitle>Checkmate</SheetTitle></SheetHeader>
+            <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
+              <WorkspaceNav notes={result?.notes} loadError={result?.error} onNavigate={() => setMobileOpen(false)} />
+            </div>
+          </SheetContent>
+        </Sheet>
+        <span className="font-semibold">Checkmate</span>
+      </header>
+    </>
+  );
+}
+
+function WorkspaceNav({ notes, loadError, onNavigate }: {
+  notes?: Note[];
+  loadError?: string;
+  onNavigate?: () => void;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const dndId = useId();
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: { y: 10 } } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  async function addNote() {
+    setCreating(true);
+    setError("");
+    try {
+      const id = await createNote();
+      router.push(`/notes/${id}`);
+      onNavigate?.();
+    } catch (error) {
+      console.error(error);
+      setError("Could not create a note.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function reorder({ active, over }: DragEndEvent) {
+    if (!over || active.id === over.id) return;
+    setError("");
+    try {
+      await reorderNote(String(active.id), String(over.id));
+    } catch (error) {
+      console.error(error);
+      setError("Could not reorder notes.");
+    }
+  }
+
+  return (
+    <nav aria-label="Workspace" className="flex min-h-0 flex-col gap-2">
+      <Button asChild variant={pathname === "/" ? "secondary" : "ghost"} className="justify-start">
+        <Link href="/" aria-current={pathname === "/" ? "page" : undefined} onNavigate={onNavigate}>Todo</Link>
+      </Button>
+      <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t pt-3">
+        <h2 className="px-2 text-sm font-medium">Notes</h2>
+        <Button variant="outline" size="sm" disabled={creating} onClick={addNote}><Plus /> New Note</Button>
+      </div>
+      {(loadError || error) && <p role="alert" className="text-sm text-destructive">{loadError || error}</p>}
+      {notes && (
+        <DndContext id={dndId} collisionDetection={closestCenter} sensors={sensors}
+          modifiers={[constrainNoteDrag]} onDragEnd={reorder}>
+          <SortableContext items={notes.map(note => note.id)} strategy={verticalListSortingStrategy}>
+            <ul aria-label="Notes" className="overflow-x-hidden overflow-y-auto">
+              {notes.map(note => (
+                <SortableNote key={note.id} note={note} pathname={pathname} onNavigate={onNavigate} />
+              ))}
+            </ul>
+          </SortableContext>
+        </DndContext>
+      )}
+    </nav>
+  );
+}
+
+function SortableNote({ note, pathname, onNavigate }: { note: Note; pathname: string | null; onNavigate?: () => void }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
+    useSortable({ id: note.id });
+  const href = `/notes/${encodeURIComponent(note.id)}`;
+  const current = pathname === href;
+  const title = note.title || "Untitled";
+
+  return (
+    <li ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={`group relative flex min-w-0 items-center rounded-md ${current ? "bg-accent text-accent-foreground" : "hover:bg-accent"} ${isDragging ? "z-10 bg-accent" : ""}`}>
+      <Button ref={setActivatorNodeRef} {...attributes} {...listeners} type="button" variant="ghost" size="icon-sm"
+        className="touch-none cursor-grab pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100"
+        aria-label={`Reorder ${title}`}>
+        <GripVertical />
+      </Button>
+      <Link href={href} aria-current={current ? "page" : undefined} onNavigate={onNavigate}
+        className="min-w-0 flex-1 truncate rounded-md py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+        {title}
+      </Link>
+      <NoteActions id={note.id} label={`Actions for ${title}`}
+        className="pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100 data-[state=open]:opacity-100" />
+    </li>
+  );
+}
