@@ -151,7 +151,7 @@ function WorkspaceNav({ notes, loadError, pending, reorder, onNavigate }: {
 
   return (
     <nav aria-label="Workspace" className="flex min-h-0 flex-col gap-2">
-      <Button asChild variant={pathname === "/" ? "secondary" : "ghost"} className="justify-start">
+      <Button asChild variant={pathname === "/" ? "secondary" : "ghost"} className="h-10 text-lg font-semibold text-blue-700 hover:bg-blue-50 hover:text-blue-800 aria-[current=page]:bg-blue-50">
         <Link href="/" aria-current={pathname === "/" ? "page" : undefined} onNavigate={onNavigate}>Todo</Link>
       </Button>
       <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t pt-3">
@@ -187,7 +187,7 @@ function SortableNote({ note, disabled, pathname, onNavigate }: { note: Note; di
       transition: disabled ? "none" : transition }}
       className={`group relative flex min-w-0 items-center rounded-md ${current ? "bg-accent text-accent-foreground" : "hover:bg-accent"} ${isDragging ? "z-10 bg-accent" : ""}`}>
       <Button ref={setActivatorNodeRef} {...attributes} {...listeners} type="button" variant="ghost" size="icon-sm"
-        className="touch-none cursor-grab pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100"
+        className="touch-none cursor-grab row-quick-actions"
         aria-label={`Reorder ${title}`}>
         <GripVertical />
       </Button>
@@ -196,7 +196,7 @@ function SortableNote({ note, disabled, pathname, onNavigate }: { note: Note; di
         {title}
       </Link>
       <NoteActions id={note.id} label={`Actions for ${title}`}
-        className="pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100 data-[state=open]:opacity-100" />
+        className="row-quick-actions" />
     </li>
   );
 }

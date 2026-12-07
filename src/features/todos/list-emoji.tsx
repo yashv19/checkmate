@@ -40,7 +40,7 @@ function EmojiPicker({ onSelect }: { onSelect: (emoji: EmojiSelection) => void }
 
 export function ListEmojiIcon({ id = "card_index_dividers" }: { id?: string }) {
   const emoji = data.emojis[data.aliases[id] ?? id]?.skins[0]?.native;
-  return <span aria-hidden="true">{emoji ?? "🗂️"}</span>;
+  return <span aria-hidden="true">{emoji ?? "☑️"}</span>;
 }
 
 export function ListEmoji({ id, onSelect }: { id?: string; onSelect: (id: string) => void }) {
@@ -49,8 +49,8 @@ export function ListEmoji({ id, onSelect }: { id?: string; onSelect: (id: string
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon-sm" className="-ml-1.5" aria-label="Change list emoji">
-          <span className="text-xl"><ListEmojiIcon id={id} /></span>
+        <Button variant="ghost" size="icon" className="size-11" aria-label="Change list emoji">
+          <span className="text-2xl md:text-3xl"><ListEmojiIcon id={id} /></span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto max-w-[calc(100vw-2rem)] overflow-auto border-0 p-0">

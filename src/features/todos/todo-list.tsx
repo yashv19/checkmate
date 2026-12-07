@@ -259,7 +259,7 @@ function ListItems({ list, lists, expanded, pending, incoming }: {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <form onSubmit={add} className="flex min-h-[42px] items-center gap-3 rounded-md px-3">
         <Checkbox disabled aria-hidden="true" className="size-[18px] rounded-[3px] border-ring opacity-60" />
-        <Input className="h-9 flex-1 border-0 px-0 shadow-none focus-visible:ring-0" aria-label="New todo" placeholder="Write something" value={draft} onChange={event => setDraft(event.target.value)} />
+        <Input className="h-9 flex-1 rounded-none border-0 border-b bg-transparent px-0 shadow-none focus-visible:border-input focus-visible:ring-0 dark:bg-transparent" aria-label="New todo" placeholder="I have to..." value={draft} onChange={event => setDraft(event.target.value)} />
         <Button type="submit" size="sm" className="md:sr-only md:focus:not-sr-only" disabled={!draft.trim() || adding}>Add</Button>
       </form>
       <SortableContext items={active.map(item => item.id)} strategy={verticalListSortingStrategy}>
@@ -359,7 +359,8 @@ function SortableRow({ item, listId, disabled, pending, gapOffset, onUpdate, onD
       style={{ transform: pending ? undefined : gapOffset ? `translateY(${gapOffset}px)` : CSS.Transform.toString(transform),
         transition: pending ? "none" : transition }}
       className={`group relative flex min-h-[42px] items-center gap-3 rounded-md px-3 transition-transform hover:bg-muted motion-reduce:transition-none ${isDragging ? "opacity-0" : ""}`}>
-      <Checkbox className="size-[18px] rounded-[3px] border-ring" aria-label={`Complete ${item.text}`} checked={false} onCheckedChange={onComplete} />
+      <Checkbox className="size-[18px] rounded-[3px] border-ring"
+        aria-label={`Complete ${item.text}`} checked={false} onCheckedChange={onComplete} />
       {editing ? (
         <form className="min-w-0 flex-1" onSubmit={async event => {
           event.preventDefault();
@@ -374,7 +375,7 @@ function SortableRow({ item, listId, disabled, pending, gapOffset, onUpdate, onD
         </form>
       ) :
         <span className="min-w-0 flex-1 break-words">{item.text}</span>}
-      <div className="flex shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100">
+      <div className="flex shrink-0 row-quick-actions">
         <Button size="icon-sm" variant="ghost" aria-label="Edit todo" onClick={() => setEditing(true)}><Pencil /></Button>
         <Button size="icon-sm" variant="ghost" aria-label="Delete todo" onClick={onDelete}><Trash2 /></Button>
         {children}

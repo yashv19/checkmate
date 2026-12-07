@@ -77,7 +77,7 @@ function NoteEditor({ note }: { note: Note }) {
   return (
     <article className="flex min-h-full flex-col">
       <div className="flex min-h-[83px] items-center gap-2 border-b px-2 md:px-4">
-        <Input aria-label="Note title" placeholder="Untitled" value={title} className="h-12 border-0 px-0 text-2xl font-semibold shadow-none focus-visible:ring-0 md:text-[1.8rem]"
+        <Input aria-label="Note title" placeholder="Untitled" value={title} className="h-12 border-0 bg-transparent px-0 text-2xl font-semibold shadow-none focus-visible:ring-0 md:text-[1.8rem] dark:bg-transparent"
           onChange={event => {
             setTitle(event.target.value);
             void save({ title: event.target.value });

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { ArrowDown, ArrowUp, ChevronDown, Ellipsis, Plus } from "lucide-react";
 import type { TodoListRecord } from "@/lib/db";
@@ -11,7 +11,8 @@ import {
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ListEmoji } from "./list-emoji";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { ListEmoji, ListEmojiIcon } from "./list-emoji";
 import { createTodoList, deleteTodoList, generalListId, reorderTodoList, updateTodoList } from "./storage";
 
 export function listName(list: Pick<TodoListRecord, "name">) {
@@ -22,28 +23,33 @@ export function NewListControl() {
   const [creating, setCreating] = useState(false);
 
   return (
-    <header className="space-y-2">
+    <header className="flex justify-end">
       <h1 className="sr-only">Todo</h1>
-      <div className="flex justify-end">
-        <Button variant="ghost" onClick={() => setCreating(true)}><Plus /> New List</Button>
-      </div>
-      {creating && <ListNameForm submitLabel="Create list" onCancel={() => setCreating(false)}
-        onSave={async name => {
-          await createTodoList(name);
-          setCreating(false);
-        }} />}
+      <ListNameDialog open={creating} onOpenChange={setCreating} title="New List" submitLabel="Create list"
+        trigger={<Button variant="outline" size="sm"><Plus /> New List</Button>}
+        onSave={async name => { await createTodoList(name); }} />
     </header>
   );
 }
 
-function ListNameForm({ name, submitLabel, onSave, onCancel }: {
+function ListNameDialog({ open, onOpenChange, title, name, submitLabel, onSave, trigger, returnFocus }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
   name?: string;
   submitLabel: string;
   onSave: (name: string) => Promise<void>;
-  onCancel: () => void;
+  trigger?: ReactNode;
+  returnFocus?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  function changeOpen(next: boolean) {
+    if (busy) return;
+    setError("");
+    onOpenChange(next);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,6 +59,7 @@ function ListNameForm({ name, submitLabel, onSave, onCancel }: {
     setError("");
     try {
       await onSave(value.trim());
+      onOpenChange(false);
     } catch (error) {
       console.error(error);
       setError("Could not save the list name.");
@@ -62,13 +69,24 @@ function ListNameForm({ name, submitLabel, onSave, onCancel }: {
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-wrap items-center gap-2">
-      <Input name="name" aria-label="List name" placeholder="List name"
-        defaultValue={name} className="min-w-32 flex-1" autoFocus required />
-      <Button type="submit" disabled={busy}>{submitLabel}</Button>
-      <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
-      {error && <p role="alert" className="basis-full text-sm text-destructive">{error}</p>}
-    </form>
+    <Dialog open={open} onOpenChange={changeOpen}>
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+      <DialogContent aria-describedby={undefined} onCloseAutoFocus={event => {
+        if (!returnFocus) return;
+        event.preventDefault();
+        returnFocus();
+      }}>
+        <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
+        <form onSubmit={submit} className="grid gap-4">
+          <Input name="name" aria-label="List name" placeholder="List name" defaultValue={name} required />
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => changeOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={busy}>{submitLabel}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -84,6 +102,8 @@ export function TodoListPanel({ list, canMoveUp, canMoveDown, children }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const contentId = useId();
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const openingRename = useRef(false);
   const name = listName(list);
   const isGeneral = list.id === generalListId;
   const { setNodeRef } = useDroppable({
@@ -106,24 +126,28 @@ export function TodoListPanel({ list, canMoveUp, canMoveDown, children }: {
 
   return (
     <li ref={setNodeRef}>
-      <div className="flex items-center gap-2 border-b">
-        <h2 className="min-w-0 flex-1">
-          <Button variant="ghost" aria-expanded={expanded} aria-controls={contentId}
-            className="w-full justify-start font-semibold" onClick={() => setExpanded(open => !open)}>
-            <ChevronDown className={expanded ? undefined : "-rotate-90"} />
-            <span className="truncate">{name}</span>
-          </Button>
-        </h2>
-        {!isGeneral && (
+      <div className="flex items-center border-b">
+        {isGeneral ? (
+          <span className="flex size-11 shrink-0 items-center justify-center text-2xl md:text-3xl"><ListEmojiIcon id="ballot_box_with_check" /></span>
+        ) : (
           <ListEmoji id={list.emojiId} onSelect={emojiId => {
             void save(() => updateTodoList(list.id, current => { current.emojiId = emojiId; }), "Could not save the list emoji.");
           }} />
         )}
+        <h2 className="min-w-0 flex-1">
+          <Button variant="ghost" aria-expanded={expanded} aria-controls={contentId}
+            className="h-12 w-full justify-start px-2 text-2xl font-bold md:text-3xl" onClick={() => setExpanded(open => !open)}>
+            <span className="truncate">{name}</span>
+            <ChevronDown className={expanded ? undefined : "-rotate-90"} />
+          </Button>
+        </h2>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="List actions"><Ellipsis /></Button>
+            <Button ref={menuTrigger} variant="ghost" size="icon" aria-label="List actions"><Ellipsis /></Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent align="end" onCloseAutoFocus={event => {
+            if (openingRename.current) event.preventDefault();
+          }}>
             <DropdownMenuItem disabled={!canMoveUp || busy} onSelect={() => {
               void save(() => reorderTodoList(list.id, -1), "Could not move the list.");
             }}><ArrowUp /> Move list up</DropdownMenuItem>
@@ -131,21 +155,25 @@ export function TodoListPanel({ list, canMoveUp, canMoveDown, children }: {
               void save(() => reorderTodoList(list.id, 1), "Could not move the list.");
             }}><ArrowDown /> Move list down</DropdownMenuItem>
             {!isGeneral && <>
-              <DropdownMenuItem onSelect={() => { setError(""); setExpanded(true); setRenaming(true); }}>Rename list</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => {
+                setError("");
+                openingRename.current = true;
+                setRenaming(true);
+              }}>Rename list</DropdownMenuItem>
               <DropdownMenuItem variant="destructive" onSelect={() => { setError(""); setConfirmDelete(true); }}>Delete list</DropdownMenuItem>
             </>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
       {!confirmDelete && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <div id={contentId} hidden={!expanded}>
-        {renaming && <ListNameForm name={list.name} submitLabel="Save name" onCancel={() => setRenaming(false)}
-          onSave={async name => {
-            await updateTodoList(list.id, current => { current.name = name; });
-            setRenaming(false);
-          }} />}
-        {children(expanded)}
-      </div>
+      <div id={contentId} hidden={!expanded}>{children(expanded)}</div>
+      {!isGeneral && <ListNameDialog open={renaming} onOpenChange={setRenaming} name={list.name}
+        title="Rename list" submitLabel="Save name"
+        returnFocus={() => {
+          openingRename.current = false;
+          menuTrigger.current?.focus();
+        }}
+        onSave={name => updateTodoList(list.id, current => { current.name = name; })} />}
       {!isGeneral && (
         <AlertDialog open={confirmDelete} onOpenChange={open => { if (!busy) setConfirmDelete(open); }}>
           <AlertDialogContent>
