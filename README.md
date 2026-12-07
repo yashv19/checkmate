@@ -15,10 +15,12 @@ Open http://localhost:3000. Run `npm run lint` and `npm run typecheck` to check 
 
 ## Data and routes
 
-The todo list lives at `/`. Add tasks and emoji-labeled sections, reorder either with the drag handle, and move tasks between the active and completed lists. To reorder with a keyboard, focus the handle, press Space, use the arrow keys, and press Space again.
+The todo list lives at `/`. Choose General or create another list, then add, reorder, and complete its todos. You can also move active todos between lists. To reorder with a keyboard, focus the handle, press Space, use the arrow keys, and press Space again.
 
 The sidebar lists notes, each reachable at `/notes/<id>`. Title and rich-text edits save automatically to IndexedDB.
 
-Use the same browser profile and origin (scheme, hostname, and port) to access existing data. Notes keep their original IndexedDB schema. The todo list reads the original `todos` and `completed` keys until the first successful change, which saves both lists together under `checkmate.todo-list`. Data is local to the browser.
+Use the same browser profile and origin (scheme, hostname, and port) to access existing data. Todos and notes are stored locally in the `checkmate` IndexedDB database. Each todo list is one record with an ordered array of active and completed items.
+
+On the first visit to Todo after the upgrade, Checkmate imports `checkmate.todo-list` if present, or the older `todos` and `completed` keys. Each section becomes a list and takes the active tasks shown under it. Active tasks above the first section and previously completed tasks go to General. The original localStorage entries remain available as a backup. Later visits read the IndexedDB lists.
 
 Deploy with a Next.js-compatible host. The previous static SPA catch-all redirect has been removed because Next.js handles routing.

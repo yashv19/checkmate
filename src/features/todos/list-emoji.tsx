@@ -37,7 +37,7 @@ function EmojiPicker({ onSelect }: { onSelect: (emoji: EmojiSelection) => void }
   return <div ref={host}>{failed && <p role="alert">Could not load the emoji picker.</p>}</div>;
 }
 
-export function SectionEmoji({ id = "card_index_dividers", onSelect }: { id?: string; onSelect: (id: string) => void }) {
+export function ListEmoji({ id = "card_index_dividers", onSelect }: { id?: string; onSelect: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const host = useRef<HTMLSpanElement>(null);
 
@@ -59,7 +59,7 @@ export function SectionEmoji({ id = "card_index_dividers", onSelect }: { id?: st
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon-sm" className="-ml-1.5" aria-label="Change section emoji">
+        <Button variant="ghost" size="icon-sm" className="-ml-1.5" aria-label="Change list emoji">
           <span ref={host} aria-hidden="true">🗂️</span>
         </Button>
       </PopoverTrigger>

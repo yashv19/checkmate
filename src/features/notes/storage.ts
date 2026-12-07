@@ -1,15 +1,7 @@
-import Dexie, { type EntityTable } from "dexie";
+import { db, type Note } from "@/lib/db";
 
-export type Note = { id: string; title: string; content: string; createdAt: number };
+export type { Note } from "@/lib/db";
 export type NotePatch = Partial<Pick<Note, "title" | "content">>;
-
-const db = new Dexie("checkmate") as Dexie & {
-  notes: EntityTable<Note, "id">;
-  noteOrder: EntityTable<{ id: string; noteIds: string[] }, "id">;
-};
-db.version(1).stores({ notes: "id, title" });
-
-db.version(2).stores({ noteOrder: "id" });
 
 const orderKey = "sidebar";
 
