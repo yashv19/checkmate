@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import data from "@emoji-mart/data";
+import emojiData, { type EmojiMartData } from "@emoji-mart/data";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 type EmojiSelection = { id: string };
+const data = emojiData as unknown as EmojiMartData;
 
 function EmojiPicker({ onSelect }: { onSelect: (emoji: EmojiSelection) => void }) {
   const host = useRef<HTMLDivElement>(null);
@@ -37,30 +38,19 @@ function EmojiPicker({ onSelect }: { onSelect: (emoji: EmojiSelection) => void }
   return <div ref={host}>{failed && <p role="alert">Could not load the emoji picker.</p>}</div>;
 }
 
-export function ListEmoji({ id = "card_index_dividers", onSelect }: { id?: string; onSelect: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const host = useRef<HTMLSpanElement>(null);
+export function ListEmojiIcon({ id = "card_index_dividers" }: { id?: string }) {
+  const emoji = data.emojis[data.aliases[id] ?? id]?.skins[0]?.native;
+  return <span aria-hidden="true">{emoji ?? "🗂️"}</span>;
+}
 
-  useEffect(() => {
-    const element = host.current;
-    if (!element) return;
-    let active = true;
-    import("emoji-mart").then(async ({ init }) => {
-      await init({ data });
-      if (!active) return;
-      const emoji = document.createElement("em-emoji");
-      emoji.setAttribute("id", id);
-      emoji.setAttribute("size", "1.25rem");
-      element.replaceChildren(emoji);
-    }).catch(console.error);
-    return () => { active = false; };
-  }, [id]);
+export function ListEmoji({ id, onSelect }: { id?: string; onSelect: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon-sm" className="-ml-1.5" aria-label="Change list emoji">
-          <span ref={host} aria-hidden="true">🗂️</span>
+          <span className="text-xl"><ListEmojiIcon id={id} /></span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto max-w-[calc(100vw-2rem)] overflow-auto border-0 p-0">

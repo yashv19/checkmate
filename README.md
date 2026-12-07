@@ -15,7 +15,7 @@ Open http://localhost:3000. Run `npm run lint` and `npm run typecheck` to check 
 
 ## Data and routes
 
-The todo list lives at `/`. Choose General or create another list, then add, reorder, and complete its todos. You can also move active todos between lists. To reorder with a keyboard, focus the handle, press Space, use the arrow keys, and press Space again.
+The todo list lives at `/`. General and any other lists appear together. Click a list header to collapse or expand its todos. Inside each list, you can add, reorder, and complete todos. You can also move active todos between lists. To reorder with a keyboard, focus the handle, press Space, use the arrow keys, and press Space again.
 
 The sidebar lists notes, each reachable at `/notes/<id>`. Title and rich-text edits save automatically to IndexedDB.
 

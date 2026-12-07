@@ -28,7 +28,10 @@ export async function initializeTodoLists() {
     }
     for (const item of completed) {
       if (item.type !== "todo_list_item") throw new Error("A legacy completed entry is not a todo.");
-      general.items.push({ id: crypto.randomUUID(), text: item.todo, completed: true });
+      general.items.push({
+        id: crypto.randomUUID(), text: item.todo, completed: true,
+        completedFrom: { name: general.name },
+      });
     }
 
     // General and the imported lists commit together, so General also marks a completed import.
@@ -66,6 +69,38 @@ export function takeTodo(list: TodoListRecord, id: TodoItem["id"]) {
   const index = list.items.findIndex(item => item.id === id);
   if (index < 0) throw new Error("The todo no longer exists.");
   return list.items.splice(index, 1)[0];
+}
+
+export async function completeTodo(listId: string, id: string) {
+  await updateTodoList(listId, list => {
+    const item = takeTodo(list, id);
+    if (item.completed) throw new Error("The todo is already completed.");
+    list.items.push({ ...item, completed: true, completedFrom: { name: list.name, emojiId: list.emojiId } });
+  });
+}
+
+export async function restoreTodo(id: string) {
+  await db.transaction("rw", db.lists, async () => {
+    const lists = await readTodoLists();
+    const source = lists.find(list => list.items.some(item => item.id === id));
+    if (!source) throw new Error("The todo no longer exists.");
+    const item = takeTodo(source, id);
+    if (!item.completed) throw new Error("The todo is already active.");
+
+    const destination = lists.find(list => list.name === item.completedFrom.name)
+      ?? await requireList(generalListId);
+    const target = destination.id === source.id ? source : destination;
+    target.items.unshift({ id: item.id, text: item.text, completed: false });
+    await db.lists.bulkPut(target === source ? [source] : [source, target]);
+  });
+}
+
+export async function clearCompletedTodos() {
+  await db.transaction("rw", db.lists, async () => {
+    const lists = (await readTodoLists()).filter(list => list.items.some(item => item.completed));
+    for (const list of lists) list.items = list.items.filter(item => !item.completed);
+    await db.lists.bulkPut(lists);
+  });
 }
 
 export async function moveTodo(id: string, fromId: string, toId: string) {

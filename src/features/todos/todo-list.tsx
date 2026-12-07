@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors,
@@ -14,16 +14,17 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ListControls, listName } from "./list-controls";
+import { ListEmojiIcon } from "./list-emoji";
+import { NewListControl, TodoListPanel, listName } from "./list-controls";
 import {
-  generalListId, initializeTodoLists, moveTodo, readTodoLists, takeTodo, updateTodoList,
+  clearCompletedTodos, completeTodo, generalListId, initializeTodoLists, moveTodo, readTodoLists,
+  restoreTodo, takeTodo, updateTodoList,
 } from "./storage";
 
 export function TodoList() {
   const [initialized, setInitialized] = useState(false);
   const [migrationError, setMigrationError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [selectedId, selectList] = useState(generalListId);
 
   useEffect(() => {
     let active = true;
@@ -55,19 +56,26 @@ export function TodoList() {
   if (result?.error) return <p role="alert">{result.error}</p>;
   if (!result?.lists) return <p role="status">Loading todos…</p>;
 
-  const list = result.lists.find(list => list.id === selectedId)
-    ?? result.lists.find(list => list.id === generalListId);
-  if (!list) return <p role="alert">General is missing from the todo lists.</p>;
+  const { lists } = result;
+  if (!lists.some(list => list.id === generalListId)) return <p role="alert">General is missing from the todo lists.</p>;
 
   return (
     <section className="mx-auto max-w-[60rem] md:w-[90%]">
-      <ListControls list={list} lists={result.lists} selectList={selectList} />
-      <ListItems key={list.id} list={list} lists={result.lists} />
+      <NewListControl />
+      <ul aria-label="Todo lists" className="space-y-4">
+        {lists.map(list => (
+          <TodoListPanel key={list.id} list={list}>
+            <ListItems list={list} lists={lists} />
+          </TodoListPanel>
+        ))}
+      </ul>
+      <CompletedTodos lists={lists} />
     </section>
   );
 }
 
 function ListItems({ list, lists }: { list: TodoListRecord; lists: TodoListRecord[] }) {
+  const dndId = useId();
   const [draft, setDraft] = useState("");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
@@ -75,7 +83,6 @@ function ListItems({ list, lists }: { list: TodoListRecord; lists: TodoListRecor
     coordinateGetter: sortableKeyboardCoordinates,
   }));
   const active = list.items.filter(item => !item.completed);
-  const completed = list.items.filter(item => item.completed);
   const destinations = lists.filter(other => other.id !== list.id);
 
   async function save(action: () => Promise<void>) {
@@ -116,15 +123,6 @@ function ListItems({ list, lists }: { list: TodoListRecord; lists: TodoListRecor
     });
   }
 
-  function setCompleted(id: string, completed: boolean) {
-    void change(current => {
-      const item = takeTodo(current, id);
-      item.completed = completed;
-      if (completed) current.items.push(item);
-      else current.items.unshift(item);
-    });
-  }
-
   return (
     <>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -133,7 +131,7 @@ function ListItems({ list, lists }: { list: TodoListRecord; lists: TodoListRecor
         <Input className="h-9 flex-1 border-0 px-0 shadow-none focus-visible:ring-0" aria-label="New todo" placeholder="Write something" value={draft} onChange={event => setDraft(event.target.value)} />
         <Button type="submit" size="sm" className="md:sr-only md:focus:not-sr-only" disabled={!draft.trim() || adding}>Add</Button>
       </form>
-      <DndContext id="todo-list" collisionDetection={closestCenter} sensors={sensors} onDragEnd={reorder}>
+      <DndContext id={dndId} collisionDetection={closestCenter} sensors={sensors} onDragEnd={reorder}>
         <SortableContext items={active.map(item => item.id)} strategy={verticalListSortingStrategy}>
           <ul aria-label="Active todos">
             {active.map(item => (
@@ -144,7 +142,7 @@ function ListItems({ list, lists }: { list: TodoListRecord; lists: TodoListRecor
                   todo.text = text;
                 })}
                 onDelete={() => change(current => { takeTodo(current, item.id); })}
-                onComplete={() => setCompleted(item.id, true)}>
+                onComplete={() => save(() => completeTodo(list.id, item.id))}>
                 {destinations.length > 0 && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -164,24 +162,49 @@ function ListItems({ list, lists }: { list: TodoListRecord; lists: TodoListRecor
           </ul>
         </SortableContext>
       </DndContext>
-      <section className="mx-1 mt-1 border-t" aria-labelledby="completed-heading">
-        <div className="flex min-h-[42px] items-center justify-between">
-          <h2 id="completed-heading" className="pl-1 text-xs italic text-muted-foreground">Completed</h2>
-          <Button size="sm" variant="ghost" disabled={!completed.length}
-            onClick={() => change(current => { current.items = current.items.filter(item => !item.completed); })}><ListMinus /> Clear</Button>
-        </div>
-        <ul>
-          {completed.map(item => (
-            <li key={item.id} className="flex min-h-[42px] items-center px-2 text-muted-foreground">
-              <label className="flex items-center gap-3">
-                <Checkbox className="size-[18px] rounded-[3px] border-ring" aria-label={`Restore ${item.text}`} checked onCheckedChange={() => setCompleted(item.id, false)} />
-                <span className="break-all italic">{item.text}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
-      </section>
     </>
+  );
+}
+
+function CompletedTodos({ lists }: { lists: TodoListRecord[] }) {
+  const headingId = useId();
+  const [error, setError] = useState("");
+  const completed = lists.flatMap(list => list.items.filter(item => item.completed));
+
+  async function save(action: () => Promise<void>) {
+    setError("");
+    try {
+      await action();
+    } catch (error) {
+      console.error(error);
+      setError("Could not update completed todos.");
+    }
+  }
+
+  return (
+    <section className="mx-1 mt-4 border-t" aria-labelledby={headingId}>
+      <div className="flex min-h-[42px] items-center justify-between">
+        <h2 id={headingId} className="pl-1 text-xs italic text-muted-foreground">Completed</h2>
+        <Button size="sm" variant="ghost" disabled={!completed.length}
+          onClick={() => save(clearCompletedTodos)}><ListMinus /> Clear</Button>
+      </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <ul>
+        {completed.map(item => (
+          <li key={item.id} className="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1 px-2 text-muted-foreground">
+            <label className="flex min-w-0 items-center gap-3">
+              <Checkbox className="size-[18px] rounded-[3px] border-ring" aria-label={`Restore ${item.text}`} checked
+                onCheckedChange={() => save(() => restoreTodo(item.id))} />
+              <span className="break-words italic">{item.text}</span>
+            </label>
+            <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground">
+              <ListEmojiIcon id={item.completedFrom.emojiId} />
+              <span className="truncate">{listName(item.completedFrom)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

@@ -13,9 +13,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en">
       <body className="antialiased">
-        <div className="grid min-h-dvh grid-cols-1 grid-rows-[auto_1fr] gap-4 p-4 md:h-dvh md:grid-cols-[auto_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+        <div className="grid h-dvh grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden p-4 md:grid-cols-[auto_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
           <Sidebar />
-          <main className="min-w-0 overflow-auto rounded-xl border p-4">
+          <main className="relative min-h-0 min-w-0 overflow-auto overscroll-contain rounded-xl border p-4">
             {children}
           </main>
         </div>
