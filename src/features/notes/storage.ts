@@ -1,0 +1,46 @@
+import { db, type Note } from "@/lib/db";
+import { reorderById } from "@/lib/reorder";
+
+export type { Note } from "@/lib/db";
+export type NotePatch = Partial<Pick<Note, "title" | "content">>;
+
+const orderKey = "sidebar";
+
+export async function listNotes() {
+  return db.transaction("r", db.notes, db.noteOrder, async () => {
+    const notes = await db.notes.toArray();
+    const order = await db.noteOrder.get(orderKey);
+    const positions = new Map(order?.noteIds.map((id, index) => [id, index]));
+    return notes.sort((a, b) =>
+      (positions.get(a.id) ?? -1) - (positions.get(b.id) ?? -1) ||
+      b.createdAt - a.createdAt
+    );
+  });
+}
+
+export async function reorderNote(fromId: string, toId: string) {
+  if (fromId === toId) return;
+  await db.transaction("rw", db.notes, db.noteOrder, async () => {
+    const order = reorderById(await listNotes(), fromId, toId);
+    await db.noteOrder.put({ id: orderKey, noteIds: order.map(note => note.id) });
+  });
+}
+export const getNote = (id: string) => db.notes.get(id);
+export async function deleteNote(id: string) {
+  await db.transaction("rw", db.notes, db.noteOrder, async () => {
+    await db.notes.delete(id);
+    const order = await db.noteOrder.get(orderKey);
+    if (order) await db.noteOrder.put({ id: orderKey, noteIds: order.noteIds.filter(noteId => noteId !== id) });
+  });
+}
+
+export async function createNote() {
+  const id = crypto.randomUUID();
+  await db.notes.add({ id, title: "Untitled", content: "", createdAt: Date.now() });
+  return id;
+}
+
+export async function updateNote(id: string, patch: NotePatch) {
+  const updated = await db.notes.update(id, patch);
+  if (!updated) throw new Error(`Note ${id} no longer exists.`);
+}
