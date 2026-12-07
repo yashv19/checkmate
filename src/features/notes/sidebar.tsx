@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useId, useRef, useState } from "react";
 import { CheckSquare, GripVertical, Menu, Plus } from "lucide-react";
 import {
@@ -15,6 +14,8 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { reorderById } from "@/lib/reorder";
+import { useOptimisticOrder } from "@/lib/use-optimistic-order";
 import { NoteActions } from "./note-actions";
 import { createNote, listNotes, reorderNote, type Note } from "./storage";
 
@@ -33,14 +34,24 @@ export function Sidebar() {
   const [width, setWidth] = useState(256);
   const drag = useRef<{ x: number; width: number } | null>(null);
   const desktopId = useId();
-  const result = useLiveQuery(async () => {
+  const { items: notes, failed, pending, apply } = useOptimisticOrder(listNotes);
+  const [reorderError, setReorderError] = useState("");
+
+  async function reorder({ active, over }: DragEndEvent) {
+    if (!notes || !over || active.id === over.id) return;
+    const from = String(active.id);
+    const to = String(over.id);
+    setReorderError("");
     try {
-      return { notes: await listNotes() };
+      await apply(reorderById(notes, from, to), () => reorderNote(from, to));
     } catch (error) {
       console.error(error);
-      return { error: "Could not load notes." };
+      setReorderError("Could not reorder notes.");
     }
-  });
+  }
+  const noteListProps = {
+    notes, pending, reorder, loadError: failed ? "Could not load notes." : reorderError,
+  };
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -60,7 +71,7 @@ export function Sidebar() {
         <div className="flex h-10 shrink-0 items-center gap-2 px-2 font-semibold">
           <CheckSquare className="size-5" /> Checkmate
         </div>
-        <WorkspaceNav notes={result?.notes} loadError={result?.error} />
+        <WorkspaceNav {...noteListProps} />
         <div
           role="separator" aria-orientation="vertical" aria-label="Resize sidebar"
           aria-controls={desktopId} aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
@@ -96,7 +107,7 @@ export function Sidebar() {
           <SheetContent side="left" aria-describedby={undefined}>
             <SheetHeader><SheetTitle>Checkmate</SheetTitle></SheetHeader>
             <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
-              <WorkspaceNav notes={result?.notes} loadError={result?.error} onNavigate={() => setMobileOpen(false)} />
+              <WorkspaceNav {...noteListProps} onNavigate={() => setMobileOpen(false)} />
             </div>
           </SheetContent>
         </Sheet>
@@ -106,9 +117,11 @@ export function Sidebar() {
   );
 }
 
-function WorkspaceNav({ notes, loadError, onNavigate }: {
+function WorkspaceNav({ notes, loadError, pending, reorder, onNavigate }: {
   notes?: Note[];
   loadError?: string;
+  pending: boolean;
+  reorder: (event: DragEndEvent) => void;
   onNavigate?: () => void;
 }) {
   const router = useRouter();
@@ -136,17 +149,6 @@ function WorkspaceNav({ notes, loadError, onNavigate }: {
     }
   }
 
-  async function reorder({ active, over }: DragEndEvent) {
-    if (!over || active.id === over.id) return;
-    setError("");
-    try {
-      await reorderNote(String(active.id), String(over.id));
-    } catch (error) {
-      console.error(error);
-      setError("Could not reorder notes.");
-    }
-  }
-
   return (
     <nav aria-label="Workspace" className="flex min-h-0 flex-col gap-2">
       <Button asChild variant={pathname === "/" ? "secondary" : "ghost"} className="justify-start">
@@ -163,7 +165,7 @@ function WorkspaceNav({ notes, loadError, onNavigate }: {
           <SortableContext items={notes.map(note => note.id)} strategy={verticalListSortingStrategy}>
             <ul aria-label="Notes" className="overflow-x-hidden overflow-y-auto">
               {notes.map(note => (
-                <SortableNote key={note.id} note={note} pathname={pathname} onNavigate={onNavigate} />
+                <SortableNote key={note.id} note={note} disabled={pending} pathname={pathname} onNavigate={onNavigate} />
               ))}
             </ul>
           </SortableContext>
@@ -173,15 +175,16 @@ function WorkspaceNav({ notes, loadError, onNavigate }: {
   );
 }
 
-function SortableNote({ note, pathname, onNavigate }: { note: Note; pathname: string | null; onNavigate?: () => void }) {
+function SortableNote({ note, disabled, pathname, onNavigate }: { note: Note; disabled: boolean; pathname: string | null; onNavigate?: () => void }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
-    useSortable({ id: note.id });
+    useSortable({ id: note.id, disabled });
   const href = `/notes/${encodeURIComponent(note.id)}`;
   const current = pathname === href;
   const title = note.title || "Untitled";
 
   return (
-    <li ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }}
+    <li ref={setNodeRef} style={{ transform: disabled ? undefined : CSS.Translate.toString(transform),
+      transition: disabled ? "none" : transition }}
       className={`group relative flex min-w-0 items-center rounded-md ${current ? "bg-accent text-accent-foreground" : "hover:bg-accent"} ${isDragging ? "z-10 bg-accent" : ""}`}>
       <Button ref={setActivatorNodeRef} {...attributes} {...listeners} type="button" variant="ghost" size="icon-sm"
         className="touch-none cursor-grab pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100"

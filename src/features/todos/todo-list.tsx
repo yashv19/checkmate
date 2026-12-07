@@ -2,7 +2,6 @@
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { useLiveQuery } from "dexie-react-hooks";
 import {
   closestCenter, DndContext, DragOverlay, KeyboardSensor, pointerWithin, PointerSensor, useSensor, useSensors,
   type CollisionDetection, type DragEndEvent, type KeyboardCoordinateGetter,
@@ -11,6 +10,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import { ArrowRightLeft, GripVertical, ListMinus, Pencil, Trash2 } from "lucide-react";
 import type { TodoItem, TodoListRecord } from "@/lib/db";
+import { useOptimisticOrder } from "@/lib/use-optimistic-order";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -19,7 +19,7 @@ import { ListEmojiIcon } from "./list-emoji";
 import { NewListControl, TodoListPanel, listName } from "./list-controls";
 import {
   clearCompletedTodos, completeTodo, generalListId, initializeTodoLists, moveTodo, readTodoLists,
-  restoreTodo, takeTodo, updateTodoList,
+  reorderActiveTodo, restoreTodo, takeTodo, transferTodo, updateTodoList,
 } from "./storage";
 
 function isKeyboardTarget(data: Record<string, unknown> | undefined) {
@@ -92,15 +92,7 @@ export function TodoList() {
     return () => { active = false; };
   }, [attempt]);
 
-  const result = useLiveQuery(async () => {
-    if (!initialized) return;
-    try {
-      return { lists: await readTodoLists() };
-    } catch (error) {
-      console.error(error);
-      return { error: "Could not load todo lists." };
-    }
-  }, [initialized]);
+  const { items: lists, failed, pending, apply } = useOptimisticOrder(readTodoLists, initialized);
 
   if (migrationError) return (
     <div className="space-y-2">
@@ -108,16 +100,19 @@ export function TodoList() {
       <Button variant="outline" onClick={() => { setMigrationError(false); setAttempt(count => count + 1); }}>Retry</Button>
     </div>
   );
-  if (result?.error) return <p role="alert">{result.error}</p>;
-  if (!result?.lists) return <p role="status">Loading todos…</p>;
+  if (failed) return <p role="alert">Could not load todo lists.</p>;
+  if (!lists) return <p role="status">Loading todos…</p>;
 
-  const { lists } = result;
   if (!lists.some(list => list.id === generalListId)) return <p role="alert">General is missing from the todo lists.</p>;
 
-  return <TodoLists lists={lists} />;
+  return <TodoLists lists={lists} pending={pending} apply={apply} />;
 }
 
-function TodoLists({ lists }: { lists: TodoListRecord[] }) {
+function TodoLists({ lists, pending, apply }: {
+  lists: TodoListRecord[];
+  pending: boolean;
+  apply: (lists: TodoListRecord[], persist: () => Promise<void>) => Promise<void>;
+}) {
   const dndId = useId();
   const [error, setError] = useState("");
   const [dragged, setDragged] = useState<TodoItem>();
@@ -153,17 +148,23 @@ function TodoLists({ lists }: { lists: TodoListRecord[] }) {
 
     setError("");
     try {
+      const itemId = String(active.id);
+      const source = lists.find(list => list.id === fromId);
+      if (!source) throw new Error("The source list no longer exists.");
       const destination = incomingTodo(event);
       if (destination) {
-        await moveTodo(String(active.id), fromId, destination.listId, destination.placement);
+        const target = lists.find(list => list.id === destination.listId);
+        if (!target) throw new Error("The destination list no longer exists.");
+        const [nextSource, nextTarget] = transferTodo(source, target, itemId, destination.placement);
+        const next = lists.map(list => list.id === fromId ? nextSource : list.id === target.id ? nextTarget : list);
+        await apply(next, () => moveTodo(itemId, fromId, target.id, destination.placement));
       } else if (over.data.current?.kind === "todo") {
-        await updateTodoList(fromId, list => {
-          const from = list.items.findIndex(item => item.id === active.id && !item.completed);
-          const to = list.items.findIndex(item => item.id === over.id && !item.completed);
-          if (from < 0 || to < 0) throw new Error("A reordered todo is no longer active.");
-          const [item] = list.items.splice(from, 1);
-          list.items.splice(to, 0, item);
-        });
+        const anchorId = String(over.id);
+        const nextList = reorderActiveTodo(source, itemId, anchorId);
+        const next = lists.map(list => list.id === fromId ? nextList : list);
+        await apply(next, () => updateTodoList(fromId, list => {
+          list.items = reorderActiveTodo(list, itemId, anchorId).items;
+        }));
       }
     } catch (error) {
       console.error(error);
@@ -184,7 +185,7 @@ function TodoLists({ lists }: { lists: TodoListRecord[] }) {
         <ul aria-label="Todo lists" className="space-y-4">
           {lists.map((list, index) => (
             <TodoListPanel key={list.id} list={list} canMoveUp={index > 0} canMoveDown={index < lists.length - 1}>
-              {expanded => <ListItems list={list} lists={lists} expanded={expanded}
+              {expanded => <ListItems list={list} lists={lists} expanded={expanded} pending={pending}
                 incoming={incoming?.listId === list.id ? incoming : undefined} />}
             </TodoListPanel>
           ))}
@@ -208,10 +209,11 @@ function TodoLists({ lists }: { lists: TodoListRecord[] }) {
   );
 }
 
-function ListItems({ list, lists, expanded, incoming }: {
+function ListItems({ list, lists, expanded, pending, incoming }: {
   list: TodoListRecord;
   lists: TodoListRecord[];
   expanded: boolean;
+  pending: boolean;
   incoming?: IncomingTodo;
 }) {
   const [draft, setDraft] = useState("");
@@ -264,6 +266,7 @@ function ListItems({ list, lists, expanded, incoming }: {
         <ul aria-label="Active todos" style={{ paddingBottom: incoming?.height }}>
           {active.map((item, index) => (
             <SortableRow key={item.id} item={item} listId={list.id} disabled={!expanded}
+              pending={pending}
               gapOffset={index >= gapIndex ? incoming?.height : undefined}
               onUpdate={text => change(current => {
                 const todo = current.items.find(todo => todo.id === item.id);
@@ -336,10 +339,11 @@ function CompletedTodos({ lists }: { lists: TodoListRecord[] }) {
   );
 }
 
-function SortableRow({ item, listId, disabled, gapOffset, onUpdate, onDelete, onComplete, children }: {
+function SortableRow({ item, listId, disabled, pending, gapOffset, onUpdate, onDelete, onComplete, children }: {
   item: TodoItem;
   listId: string;
   disabled: boolean;
+  pending: boolean;
   gapOffset?: number;
   onUpdate: (text: string) => Promise<boolean>;
   onDelete: () => void;
@@ -348,11 +352,12 @@ function SortableRow({ item, listId, disabled, gapOffset, onUpdate, onDelete, on
 }) {
   const [editing, setEditing] = useState(false);
   const { setNodeRef, setActivatorNodeRef, transform, transition, isDragging, attributes, listeners } =
-    useSortable({ id: item.id, disabled: { draggable: disabled, droppable: disabled }, data: { listId, kind: "todo" } });
+    useSortable({ id: item.id, disabled: { draggable: disabled || pending, droppable: disabled }, data: { listId, kind: "todo" } });
 
   return (
     <li ref={setNodeRef}
-      style={{ transform: gapOffset ? `translateY(${gapOffset}px)` : CSS.Transform.toString(transform), transition }}
+      style={{ transform: pending ? undefined : gapOffset ? `translateY(${gapOffset}px)` : CSS.Transform.toString(transform),
+        transition: pending ? "none" : transition }}
       className={`group relative flex min-h-[42px] items-center gap-3 rounded-md px-3 transition-transform hover:bg-muted motion-reduce:transition-none ${isDragging ? "opacity-0" : ""}`}>
       <Checkbox className="size-[18px] rounded-[3px] border-ring" aria-label={`Complete ${item.text}`} checked={false} onCheckedChange={onComplete} />
       {editing ? (

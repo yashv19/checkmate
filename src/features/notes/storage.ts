@@ -1,4 +1,5 @@
 import { db, type Note } from "@/lib/db";
+import { reorderById } from "@/lib/reorder";
 
 export type { Note } from "@/lib/db";
 export type NotePatch = Partial<Pick<Note, "title" | "content">>;
@@ -20,13 +21,8 @@ export async function listNotes() {
 export async function reorderNote(fromId: string, toId: string) {
   if (fromId === toId) return;
   await db.transaction("rw", db.notes, db.noteOrder, async () => {
-    const order = (await listNotes()).map(note => note.id);
-    const from = order.indexOf(fromId);
-    const to = order.indexOf(toId);
-    if (from < 0 || to < 0) throw new Error("A reordered note no longer exists.");
-    order.splice(from, 1);
-    order.splice(to, 0, fromId);
-    await db.noteOrder.put({ id: orderKey, noteIds: order });
+    const order = reorderById(await listNotes(), fromId, toId);
+    await db.noteOrder.put({ id: orderKey, noteIds: order.map(note => note.id) });
   });
 }
 export const getNote = (id: string) => db.notes.get(id);

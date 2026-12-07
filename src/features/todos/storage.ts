@@ -1,4 +1,5 @@
 import { db, type TodoItem, type TodoListRecord } from "@/lib/db";
+import { reorderById } from "@/lib/reorder";
 import { readLegacyTodos } from "./legacy-storage";
 
 export const generalListId = "general";
@@ -116,24 +117,37 @@ export async function clearCompletedTodos() {
   });
 }
 
-export async function moveTodo(
-  id: string, fromId: string, toId: string,
-  placement: "start" | "end" | { anchorId: string; after: boolean } = "start",
-) {
+export type TodoPlacement = "start" | "end" | { anchorId: string; after: boolean };
+
+export function reorderActiveTodo(list: TodoListRecord, id: string, anchorId: string) {
+  if (!list.items.some(item => item.id === id && !item.completed)
+    || !list.items.some(item => item.id === anchorId && !item.completed)) {
+    throw new Error("A reordered todo is no longer active.");
+  }
+  return { ...list, items: reorderById(list.items, id, anchorId) };
+}
+
+export function transferTodo(from: TodoListRecord, to: TodoListRecord, id: string, placement: TodoPlacement) {
+  const source = { ...from, items: [...from.items] };
+  const destination = { ...to, items: [...to.items] };
+  const item = takeTodo(source, id);
+  if (item.completed) throw new Error("A completed todo cannot be moved.");
+  if (placement === "start") destination.items.unshift(item);
+  else if (placement === "end") destination.items.push(item);
+  else {
+    const index = destination.items.findIndex(todo => todo.id === placement.anchorId && !todo.completed);
+    if (index < 0) throw new Error("The destination todo is no longer active.");
+    destination.items.splice(index + Number(placement.after), 0, item);
+  }
+  return [source, destination];
+}
+
+export async function moveTodo(id: string, fromId: string, toId: string, placement: TodoPlacement = "start") {
   if (fromId === toId) return;
   await db.transaction("rw", db.lists, async () => {
     const from = await requireList(fromId);
     const to = await requireList(toId);
-    const item = takeTodo(from, id);
-    if (item.completed) throw new Error("A completed todo cannot be moved.");
-    if (placement === "start") to.items.unshift(item);
-    else if (placement === "end") to.items.push(item);
-    else {
-      const index = to.items.findIndex(todo => todo.id === placement.anchorId && !todo.completed);
-      if (index < 0) throw new Error("The destination todo is no longer active.");
-      to.items.splice(index + Number(placement.after), 0, item);
-    }
-    await db.lists.bulkPut([from, to]);
+    await db.lists.bulkPut(transferTodo(from, to, id, placement));
   });
 }
 
