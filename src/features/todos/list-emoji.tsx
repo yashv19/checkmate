@@ -1,17 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import emojiData, { type EmojiMartData } from "@emoji-mart/data";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { getResolvedTheme, subscribeToTheme } from "@/lib/theme";
 
 type EmojiSelection = { id: string };
 const data = emojiData as unknown as EmojiMartData;
+const defaultTheme = () => "light" as const;
 
 function EmojiPicker({ onSelect }: { onSelect: (emoji: EmojiSelection) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const select = useRef(onSelect);
+  const theme = useSyncExternalStore(subscribeToTheme, getResolvedTheme, defaultTheme);
 
   useEffect(() => { select.current = onSelect; }, [onSelect]);
   useEffect(() => {
@@ -21,7 +24,7 @@ function EmojiPicker({ onSelect }: { onSelect: (emoji: EmojiSelection) => void }
     import("emoji-mart").then(({ Picker }) => {
       if (!active) return;
       const picker = new Picker({
-        data, theme: "light", skinTonePosition: "none",
+        data, theme, skinTonePosition: "none",
         onEmojiSelect: (emoji: EmojiSelection) => select.current(emoji),
       });
       element.append(picker as unknown as HTMLElement);
@@ -33,7 +36,7 @@ function EmojiPicker({ onSelect }: { onSelect: (emoji: EmojiSelection) => void }
       active = false;
       element.replaceChildren();
     };
-  }, []);
+  }, [theme]);
 
   return <div ref={host}>{failed && <p role="alert">Could not load the emoji picker.</p>}</div>;
 }

@@ -1,9 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
-import { CheckSquare, GripVertical, Menu, Plus } from "lucide-react";
+import { GripVertical, Menu, Plus } from "lucide-react";
 import {
   closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors,
   type DragEndEvent, type Modifier,
@@ -12,6 +13,7 @@ import {
   SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { ThemeControl } from "@/components/theme-control";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { reorderById } from "@/lib/reorder";
@@ -22,6 +24,16 @@ import { createNote, listNotes, reorderNote, type Note } from "./storage";
 const minWidth = 192;
 const maxWidth = 432;
 
+function WorkspaceBrand() {
+  return (
+    <span className="flex select-none items-center gap-2 text-xl font-semibold md:text-base">
+      <Image src="/favicon.png" alt="" width={24} height={24} unoptimized draggable={false}
+        className="size-6 object-contain md:size-5" />
+      Checkmate
+    </span>
+  );
+}
+
 const constrainNoteDrag: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
   if (!draggingNodeRect || !containerNodeRect) return { ...transform, x: 0 };
   const top = containerNodeRect.top - draggingNodeRect.top;
@@ -30,12 +42,30 @@ const constrainNoteDrag: Modifier = ({ transform, draggingNodeRect, containerNod
 };
 
 export function Sidebar() {
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
   const [width, setWidth] = useState(256);
   const drag = useRef<{ x: number; width: number } | null>(null);
   const desktopId = useId();
   const { items: notes, failed, pending, apply } = useOptimisticOrder(listNotes);
   const [reorderError, setReorderError] = useState("");
+
+  async function addNote() {
+    setCreating(true);
+    setCreateError("");
+    try {
+      const id = await createNote();
+      router.push(`/notes/${encodeURIComponent(id)}`);
+      setMobileOpen(false);
+    } catch (error) {
+      console.error(error);
+      setCreateError("Could not create a note.");
+    } finally {
+      setCreating(false);
+    }
+  }
 
   async function reorder({ active, over }: DragEndEvent) {
     if (!notes || !over || active.id === over.id) return;
@@ -50,7 +80,8 @@ export function Sidebar() {
     }
   }
   const noteListProps = {
-    notes, pending, reorder, loadError: failed ? "Could not load notes." : reorderError,
+    notes, pending, reorder, creating, addNote, createError,
+    loadError: failed ? "Could not load notes." : reorderError,
   };
 
   useEffect(() => {
@@ -68,10 +99,11 @@ export function Sidebar() {
   return (
     <>
       <aside id={desktopId} style={{ width }} className="relative hidden min-h-0 flex-col pr-3 md:flex">
-        <div className="flex h-10 shrink-0 items-center gap-2 px-2 font-semibold">
-          <CheckSquare className="size-5" /> Checkmate
+        <div className="flex h-10 shrink-0 items-center px-2">
+          <WorkspaceBrand />
         </div>
         <WorkspaceNav {...noteListProps} />
+        <ThemeControl />
         <div
           role="separator" aria-orientation="vertical" aria-label="Resize sidebar"
           aria-controls={desktopId} aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
@@ -105,60 +137,46 @@ export function Sidebar() {
             <Button size="icon" variant="ghost" aria-label="Open navigation"><Menu /></Button>
           </SheetTrigger>
           <SheetContent side="left" aria-describedby={undefined}>
-            <SheetHeader><SheetTitle>Checkmate</SheetTitle></SheetHeader>
+            <SheetHeader><SheetTitle className="select-none">Checkmate</SheetTitle></SheetHeader>
             <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
               <WorkspaceNav {...noteListProps} onNavigate={() => setMobileOpen(false)} />
+              <ThemeControl />
             </div>
           </SheetContent>
         </Sheet>
-        <span className="font-semibold">Checkmate</span>
+        <WorkspaceBrand />
       </header>
     </>
   );
 }
 
-function WorkspaceNav({ notes, loadError, pending, reorder, onNavigate }: {
+function WorkspaceNav({ notes, loadError, pending, reorder, creating, addNote, createError, onNavigate }: {
   notes?: Note[];
   loadError?: string;
   pending: boolean;
   reorder: (event: DragEndEvent) => void;
+  creating: boolean;
+  addNote: () => Promise<void>;
+  createError: string;
   onNavigate?: () => void;
 }) {
-  const router = useRouter();
   const pathname = usePathname();
   const dndId = useId();
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState("");
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: { y: 10 } } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  async function addNote() {
-    setCreating(true);
-    setError("");
-    try {
-      const id = await createNote();
-      router.push(`/notes/${id}`);
-      onNavigate?.();
-    } catch (error) {
-      console.error(error);
-      setError("Could not create a note.");
-    } finally {
-      setCreating(false);
-    }
-  }
-
   return (
     <nav aria-label="Workspace" className="flex min-h-0 flex-col gap-2">
-      <Button asChild variant={pathname === "/" ? "secondary" : "ghost"} className="h-10 text-lg font-semibold text-blue-700 hover:bg-blue-50 hover:text-blue-800 aria-[current=page]:bg-blue-50">
+      <Button asChild variant={pathname === "/" ? "secondary" : "ghost"} className="h-10 text-lg font-semibold text-blue-700 hover:bg-blue-50 hover:text-blue-800 aria-[current=page]:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950 dark:hover:text-blue-200 dark:aria-[current=page]:bg-blue-950">
         <Link href="/" aria-current={pathname === "/" ? "page" : undefined} onNavigate={onNavigate}>Todo</Link>
       </Button>
       <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t pt-3">
         <h2 className="px-2 text-sm font-medium">Notes</h2>
         <Button variant="outline" size="sm" disabled={creating} onClick={addNote}><Plus /> New Note</Button>
       </div>
-      {(loadError || error) && <p role="alert" className="text-sm text-destructive">{loadError || error}</p>}
+      {(loadError || createError) && <p role="alert" className="text-sm text-destructive">{loadError || createError}</p>}
       {notes && (
         <DndContext id={dndId} collisionDetection={closestCenter} sensors={sensors}
           modifiers={[constrainNoteDrag]} onDragEnd={reorder}>

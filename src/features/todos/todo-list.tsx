@@ -323,11 +323,11 @@ function CompletedTodos({ lists }: { lists: TodoListRecord[] }) {
       <ul>
         {completed.map(item => (
           <li key={item.id} className="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1 px-2 text-muted-foreground">
-            <label className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <Checkbox className="size-[18px] rounded-[3px] border-ring" aria-label={`Restore ${item.text}`} checked
                 onCheckedChange={() => save(() => restoreTodo(item.id))} />
               <span className="break-words italic">{item.text}</span>
-            </label>
+            </div>
             <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground">
               <ListEmojiIcon id={item.completedFrom.emojiId} />
               <span className="truncate">{listName(item.completedFrom)}</span>
