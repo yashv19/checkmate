@@ -224,7 +224,7 @@ function SortableNote({ note, disabled, pathname, onNavigate }: { note: Note; di
         aria-label={`Reorder ${title}`}>
         <GripVertical />
       </Button>
-      <Link href={href} aria-current={current ? "page" : undefined} onNavigate={onNavigate}
+      <Link href={href} prefetch={true} aria-current={current ? "page" : undefined} onNavigate={onNavigate}
         className="min-w-0 flex-1 truncate rounded-md py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
         {title}
       </Link>
