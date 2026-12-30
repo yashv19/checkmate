@@ -14,6 +14,7 @@ export type TodoListRecord = {
   name: string;
   position: number;
   emojiId?: string;
+  collapsed?: boolean;
   items: TodoItem[];
 };
 
