@@ -10,7 +10,7 @@ export async function initializeTodoLists() {
 
     const { todos, completed } = readLegacyTodos();
     const general: TodoListRecord = {
-      id: generalListId, name: "General", position: 0, items: [],
+      id: generalListId, name: "General", position: 0, collapsed: false, items: [],
     };
     const lists = [general];
     let current = general;
@@ -20,7 +20,7 @@ export async function initializeTodoLists() {
       if (item.type === "section_header") {
         current = {
           id: crypto.randomUUID(), name: item.todo, position: lists.length,
-          emojiId: item.emojiId ?? "card_index_dividers", items: [],
+          emojiId: item.emojiId ?? "card_index_dividers", collapsed: false, items: [],
         };
         lists.push(current);
       } else {
@@ -47,7 +47,7 @@ export async function createTodoList(name: string) {
   await db.transaction("rw", db.lists, async () => {
     const last = await db.lists.orderBy("position").last();
     if (!last) throw new Error("Todo lists have not been initialized.");
-    await db.lists.add({ id, name, position: last.position + 1, items: [] });
+    await db.lists.add({ id, name, position: last.position + 1, collapsed: false, items: [] });
   });
   return id;
 }

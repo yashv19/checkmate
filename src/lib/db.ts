@@ -14,7 +14,7 @@ export type TodoListRecord = {
   name: string;
   position: number;
   emojiId?: string;
-  collapsed?: boolean;
+  collapsed: boolean;
   items: TodoItem[];
 };
 
@@ -34,5 +34,10 @@ db.version(4).stores({}).upgrade(tx =>
         item.completedFrom = { name: list.name, emojiId: list.emojiId };
       }
     }
+  })
+);
+db.version(5).stores({}).upgrade(tx =>
+  tx.table<{ collapsed?: boolean | null }>("lists").toCollection().modify(list => {
+    list.collapsed ??= false;
   })
 );
