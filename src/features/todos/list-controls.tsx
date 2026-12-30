@@ -96,7 +96,6 @@ export function TodoListPanel({ list, canMoveUp, canMoveDown, children }: {
   canMoveDown: boolean;
   children: (expanded: boolean) => ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(true);
   const [renaming, setRenaming] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -106,6 +105,7 @@ export function TodoListPanel({ list, canMoveUp, canMoveDown, children }: {
   const openingRename = useRef(false);
   const name = listName(list);
   const isGeneral = list.id === generalListId;
+  const expanded = !list.collapsed;
   const { setNodeRef } = useDroppable({
     id: `list:${list.id}`,
     data: { listId: list.id, kind: "list", keyboardTarget: !expanded || !list.items.some(item => !item.completed) },
@@ -136,7 +136,11 @@ export function TodoListPanel({ list, canMoveUp, canMoveDown, children }: {
         )}
         <h2 className="min-w-0 flex-1">
           <Button variant="ghost" aria-expanded={expanded} aria-controls={contentId}
-            className="h-12 w-full justify-start px-2 text-2xl font-bold md:text-3xl" onClick={() => setExpanded(open => !open)}>
+            className="h-12 w-full justify-start px-2 text-2xl font-bold md:text-3xl" onClick={() => {
+              void save(() => updateTodoList(list.id, current => {
+                current.collapsed = !current.collapsed;
+              }), "Could not save whether the list is collapsed.");
+            }}>
             <span className="truncate">{name}</span>
             <ChevronDown className={expanded ? undefined : "-rotate-90"} />
           </Button>
