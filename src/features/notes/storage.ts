@@ -34,8 +34,7 @@ export async function deleteNote(id: string) {
   });
 }
 
-export async function createNote() {
-  const id = crypto.randomUUID();
+export async function createNote(id = crypto.randomUUID()) {
   await db.notes.add({ id, title: "Untitled", content: "", createdAt: Date.now() });
   return id;
 }

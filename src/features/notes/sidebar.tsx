@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { GripVertical, Menu, Plus } from "lucide-react";
 import {
   closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors,
@@ -51,14 +51,29 @@ export function Sidebar() {
   const desktopId = useId();
   const { items: notes, failed, pending, apply } = useOptimisticOrder(listNotes);
   const [reorderError, setReorderError] = useState("");
+  const nextNoteId = useRef<string | undefined>(undefined);
+
+  const prefetchNewNote = useCallback(() => {
+    if (nextNoteId.current || !crypto.randomUUID) return;
+    // Reserve the URL so Next.js can load the editor before the note is saved.
+    const id = crypto.randomUUID();
+    nextNoteId.current = id;
+    router.prefetch(`/notes/${encodeURIComponent(id)}`, { kind: "full" });
+  }, [router]);
+
+  useEffect(() => {
+    prefetchNewNote();
+  }, [prefetchNewNote]);
 
   async function addNote() {
     setCreating(true);
     setCreateError("");
     try {
-      const id = await createNote();
+      const id = await createNote(nextNoteId.current);
+      nextNoteId.current = undefined;
       router.push(`/notes/${encodeURIComponent(id)}`);
       setMobileOpen(false);
+      prefetchNewNote();
     } catch (error) {
       console.error(error);
       setCreateError("Could not create a note.");
